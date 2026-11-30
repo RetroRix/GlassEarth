@@ -74,6 +74,7 @@ import { fetchNebraskaCameras } from './nebraska';
 import { fetchNewEnglandCameras } from './newengland';
 import { fetchNewMexicoCameras } from './newmexico';
 import { fetchNewYorkCameras } from './newyork';
+import { fetchNewJerseyCameras } from './new-jersey';
 import { fetchNorthDakotaCameras } from './northdakota';
 import { fetchOhioCameras } from './ohio';
 import { fetchOklahomaCameras } from './oklahoma';
@@ -456,6 +457,8 @@ const RAW_REGION_FETCHERS: Record<string, RegionFetcher> = {
   'newengland': fetchNewEnglandCameras,
   'newmexico': fetchNewMexicoCameras,
   'newyork': fetchNewYorkCameras,
+  /* The NJ Turnpike Authority's Turnpike and Garden State Parkway cameras. */
+  'new-jersey': fetchNewJerseyCameras,
   'northdakota': fetchNorthDakotaCameras,
   'ohio': fetchOhioCameras,
   'oklahoma': fetchOklahomaCameras,
@@ -798,6 +801,7 @@ function getRegionsForBounds(lat: number, lng: number, radius: number): string[]
   if (lat > 38.4 && lat < 42.0 && lng > -84.8 && lng < -80.5) regions.push('ohio');
   if (lat > 43.4 && lat < 49.4 && lng > -97.3 && lng < -89.4) regions.push('minnesota');
   if (lat > 40.4 && lat < 45.1 && lng > -79.8 && lng < -71.8) regions.push('newyork');
+  if (lat > 38.85 && lat < 41.4 && lng > -75.6 && lng < -73.85) regions.push('new-jersey');
   if (lat > 39.7 && lat < 42.3 && lng > -80.6 && lng < -74.7) regions.push('pennsylvania');
   if (lat > 36.5 && lat < 39.5 && lng > -83.7 && lng < -75.2) regions.push('virginia');
   if (lat > 37.2 && lat < 40.6 && lng > -82.7 && lng < -77.8) regions.push('westvirginia');
