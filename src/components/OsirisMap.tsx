@@ -213,6 +213,8 @@ interface OsirisMapProps {
   onOiFollow?: (following: boolean) => void;
   /** What OI Assist has marked on the map: found things, named places, a searched area. */
   oiHighlight?: Highlight | null;
+  /** The cameras open on the camera wall, in their order there: each is ringed and numbered as its tile is. */
+  pickedCameras?: { id: string; lat: number; lng: number }[];
 }
 
 function computeSolarTerminator(): [number, number][] {
@@ -236,6 +238,7 @@ function computeSolarTerminator(): [number, number][] {
 }
 
 const EMPTY_FC = { type: 'FeatureCollection' as const, features: [] };
+const NO_CAMERAS: { id: string; lat: number; lng: number }[] = [];
 
 /** A colour, or an expression for one, as addLayer takes it. */
 type LayerColor = NonNullable<Extract<Parameters<maplibregl.Map['addLayer']>[0], { type: 'circle' }>['paint']>['circle-color'];
@@ -290,7 +293,7 @@ interface AlertPinFeature {
   properties: AlertPinProps;
 }
 
-function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightClick, onViewStateChange, onReady, flyToLocation, alertPinIds = null, openCameraId = null, projection = 'globe', terrainEnabled = false, terrainRetry = 0, terrainFocus = 0, onTerrainStatusChange, onLayerOff, onDateCompareSwiped, mapStyle = 'dark', scanTargets = [], demoMode = false, theme = 'core', drawnPolygons = [], arcgisLayers = [], drawMode = null, onDrawComplete, onDrawProgress, onDrawCancel, drawCommand = null, onMapCenter, onTransitStatus, onTrafficSimStatus, route = null, userLocation = null, followUser = false, onFollowInterrupt, navigating = false, aircraftAirports = {}, onOiGlobe, onOiSelect, onOiHover, onOiFollow, oiHighlight = null, cockpitTarget = null, cockpitRoute = null, onCockpitGrab, onCockpitLost, onCockpitSatelliteFailed, routeFlight = null, onRouteFlightProgress, onRouteFlightEnd, onRouteFlightGrab, routePickMode = false, onRoutePick, placePickMode = false, onPlacePick, shareFocus = null, focusSatellite = null }: OsirisMapProps) {
+function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightClick, onViewStateChange, onReady, flyToLocation, alertPinIds = null, openCameraId = null, projection = 'globe', terrainEnabled = false, terrainRetry = 0, terrainFocus = 0, onTerrainStatusChange, onLayerOff, onDateCompareSwiped, mapStyle = 'dark', scanTargets = [], demoMode = false, theme = 'core', drawnPolygons = [], arcgisLayers = [], drawMode = null, onDrawComplete, onDrawProgress, onDrawCancel, drawCommand = null, onMapCenter, onTransitStatus, onTrafficSimStatus, route = null, userLocation = null, followUser = false, onFollowInterrupt, navigating = false, aircraftAirports = {}, onOiGlobe, onOiSelect, onOiHover, onOiFollow, oiHighlight = null, pickedCameras = NO_CAMERAS, cockpitTarget = null, cockpitRoute = null, onCockpitGrab, onCockpitLost, onCockpitSatelliteFailed, routeFlight = null, onRouteFlightProgress, onRouteFlightEnd, onRouteFlightGrab, routePickMode = false, onRoutePick, placePickMode = false, onPlacePick, shareFocus = null, focusSatellite = null }: OsirisMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
@@ -640,7 +643,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       createDot(map, 'dot-fire', isGhost ? phantomPurple : '#E65100', 10);
       createDot(map, 'dot-cctv', cameraColor, 10);
 
-      const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'network-mesh', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins'];
+      const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'network-mesh', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
       // ── US STATE BORDERS ──
       // Bundled Census cartographic-boundary outlines (public/us-states.json,
@@ -716,6 +719,16 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       }, paint: theme === 'day'
         ? { 'text-color': CCTV_LABEL_DAY.color, 'text-halo-color': CCTV_LABEL_DAY.halo, 'text-halo-width': CCTV_LABEL_DAY.haloWidth, 'text-opacity': CCTV_LABEL_DAY.opacity }
         : { 'text-color': cameraColor, 'text-halo-color': '#000000', 'text-halo-width': 1.5, 'text-opacity': 0.8 }});
+      // CCTV — the cameras open on the camera wall: a ring, and the number of their tile
+      const picked = bootStyle.getPropertyValue('--gold-primary').trim() || '#D4AF37';
+      map.addLayer({ id: 'cctv-picked-ring', type: 'circle', source: 'cctv-picked', paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 1,7, 5,9, 10,13, 14,17],
+        'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-width': 2, 'circle-stroke-color': picked,
+      }});
+      map.addLayer({ id: 'cctv-picked-slot', type: 'symbol', source: 'cctv-picked', layout: {
+        'text-field': ['to-string', ['get','slot']], 'text-size': 11, 'text-font': ['Open Sans Regular'],
+        'text-offset': [0, -1.6], 'text-allow-overlap': true, 'text-ignore-placement': true,
+      }, paint: { 'text-color': picked, 'text-halo-color': '#000000', 'text-halo-width': 2 }});
 
       // GDELT
 
@@ -2191,6 +2204,9 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       const map = mapRef.current;
       if (map.getLayer('cctv-dots')) map.setPaintProperty('cctv-dots', 'circle-color', palette.cctv);
       if (map.getLayer('cctv-open')) map.setPaintProperty('cctv-open', 'circle-color', palette.cctv);
+      const pickedGold = getComputedStyle(document.body).getPropertyValue('--gold-primary').trim();
+      if (pickedGold && map.getLayer('cctv-picked-ring')) map.setPaintProperty('cctv-picked-ring', 'circle-stroke-color', pickedGold);
+      if (pickedGold && map.getLayer('cctv-picked-slot')) map.setPaintProperty('cctv-picked-slot', 'text-color', pickedGold);
       if (map.getLayer('cctv-label')) {
         if (theme === 'day') {
           /* Re-assert the day label treatment rather than pushing the
@@ -2489,6 +2505,14 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setGeo('cctv', activeLayers.cctv && data.cameras ? data.cameras.map((c: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lng, c.lat] }, properties: { id: c.id, name: c.name, city: c.city, country: c.country, source: c.source, feed_url: c.feed_url, stream_url: c.stream_url, stream_type: c.stream_type, external_url: c.external_url } })) : []);
   }, [mapReady, data.cameras, activeLayers.cctv, setGeo]);
 
+  // The cameras on the camera wall, numbered as their tiles are.
+  useEffect(() => {
+    if (!mapReady) return;
+    setGeo('cctv-picked', pickedCameras
+      .map((c, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [Number(c.lng), Number(c.lat)] }, properties: { id: c.id, slot: i + 1 } }))
+      .filter(f => f.geometry.coordinates.every(Number.isFinite)));
+  }, [mapReady, pickedCameras, setGeo]);
+
   useEffect(() => {
     if (!mapReady) return;
     setGeo('fires', activeLayers.fires && data.fires ? data.fires.map((f: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [f.lng, f.lat] }, properties: { brightness: f.brightness } })) : []);
@@ -2660,7 +2684,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['fl-private'], activeLayers.private);
     setVis(['fl-jets'], activeLayers.jets);
     setVis(['fl-military'], activeLayers.military);
-    setVis(['cctv-glow','cctv-dots','cctv-open','cctv-label'], activeLayers.cctv);
+    setVis(['cctv-glow','cctv-dots','cctv-open','cctv-label','cctv-picked-ring','cctv-picked-slot'], activeLayers.cctv);
     setVis(['fires-heat'], activeLayers.fires);
     setVis(['weather-glow','weather-dots','weather-label'], activeLayers.weather);
     setVis(['infra-glow','infra-dots','infra-label'], activeLayers.infrastructure);

@@ -64,7 +64,7 @@ const TvWall = dynamic(() => import('@/components/TvWall'), { ssr: false });
 const OsirisMap = dynamic(() => import('@/components/OsirisMap'), { ssr: false });
 const LayerPanel = dynamic(() => import('@/components/LayerPanel'));
 const SpaceCam = dynamic(() => import('@/components/SpaceCam'), { ssr: false });
-const CameraViewer = dynamic(() => import('@/components/CameraViewer'));
+const CameraWall = dynamic(() => import('@/components/CameraWall'));
 const TheaterWall = dynamic(() => import('@/components/TheaterWall'), { ssr: false });
 const AmbientTv = dynamic(() => import('@/components/AmbientTv'), { ssr: false });
 const OiPanel = dynamic(() => import('@/components/OiPanel'));
@@ -90,6 +90,8 @@ import { searchObjects, TYPE_LABEL, objectsOf } from '@/lib/oi/objects';
 import { workspaceInsets } from '@/lib/oi/layout';
 import type { OiGlobe, OiHover } from '@/lib/oi/globe';
 import { look } from '@/lib/vision/store';
+import { addToWall, WALL_MAX } from '@/lib/camera-wall';
+import type { CameraCardProps } from '@/components/CameraViewer';
 function useIsMobile() {
   const [isMobile, setIsMobile] = useState(false);
   useEffect(() => {
@@ -260,7 +262,38 @@ export default function Dashboard() {
   const sharedViewFlownRef = useRef(false);
   const sharedCamOpenedRef = useRef(false);
 
-  const [activeCamera, setActiveCamera] = useState<any>(null);
+  /* The cameras open on the camera wall, in the order opened: a click on the
+     map adds one, up to WALL_MAX. Kept in a ref as well, so that several
+     opened in one go (OI looking through a few at once) all count. */
+  const [cameraWall, setCameraWall] = useState<CameraCardProps['camera'][]>([]);
+  const cameraWallRef = useRef<CameraCardProps['camera'][]>([]);
+  const [wallNotice, setWallNotice] = useState<{ text: string; ts: number } | null>(null);
+  const [wallPulse, setWallPulse] = useState<{ id: string; ts: number } | null>(null);
+  /** Opens cameras on the wall; `makeRoom` (for OI) closes the longest-open others when it is full. */
+  const openCameras = useCallback((cams: CameraCardProps['camera'][], makeRoom = false) => {
+    const r = addToWall(cameraWallRef.current, cams.map(c => ({ ...c, id: String(c.id) })), makeRoom);
+    cameraWallRef.current = r.wall;
+    setCameraWall(r.wall);
+    if (r.refused.length) setWallNotice({ text: `${WALL_MAX} CAMERAS IS THE MOST AT ONCE: CLOSE ONE TO ADD ANOTHER`, ts: Date.now() });
+    if (r.open.length) setWallPulse({ id: r.open[r.open.length - 1].id, ts: Date.now() });
+  }, []);
+  /** Opens cameras as the whole wall (the roulette and Sunrise Chaser land solo, as the single viewer always did). */
+  const replaceCameras = useCallback((cams: CameraCardProps['camera'][]) => {
+    const wall = cams.map(c => ({ ...c, id: String(c.id) }));
+    cameraWallRef.current = wall;
+    setCameraWall(wall);
+  }, []);
+  const closeCamera = useCallback((id: string) => {
+    cameraWallRef.current = cameraWallRef.current.filter(c => c.id !== id);
+    setCameraWall(cameraWallRef.current);
+  }, []);
+  const closeAllCameras = useCallback(() => {
+    cameraWallRef.current = [];
+    setCameraWall([]);
+  }, []);
+  /* What the rest of the page means by "the open camera" — the share link's
+     camera, the roulette's current stop — is the last one opened. */
+  const activeCamera: any = cameraWall.length ? cameraWall[cameraWall.length - 1] : null;
   const [spaceWeather, setSpaceWeather] = useState<any>(null);
   const [showLayers, setShowLayers] = useState(true);
   const [showMarkets, setShowMarkets] = useState(false);
@@ -1226,13 +1259,13 @@ export default function Dashboard() {
         return hit && Number.isFinite(hit.lat) && Number.isFinite(hit.lng) ? { name: hit.name, lat: hit.lat, lng: hit.lng, kind: hit.kind } : null;
       } catch { return null; }
     },
-    // OI looks through the same overlay the reader uses, so its boxes appear in the open viewer.
+    // OI looks through the same overlay the reader uses, so its boxes appear on the camera wall.
     camera: async (cam, watch) => {
-      setActiveCamera({ ...cam, type: 'cctv' });
+      openCameras([{ ...cam, type: 'cctv' }], true);
       const out = await look(cam, { watch, by: 'oi' });
       return { analysis: out.analysis, watch: out.watch };
     },
-  }), [openFromAssist]);
+  }), [openFromAssist, openCameras]);
   const assist = useAssist({
     site: assistSite,
     startForecast: async (question, depth, auth) => {
@@ -1399,8 +1432,8 @@ export default function Dashboard() {
     const cam = catalog.find(c => String(c.id) === view.cameraId);
     if (!cam) return;
     sharedCamOpenedRef.current = true;
-    setActiveCamera({ ...cam, type: 'cctv' });
-  }, [dataVersion]);
+    openCameras([{ ...cam, type: 'cctv' }]);
+  }, [dataVersion, openCameras]);
 
   /* Shared-link target: re-find the named flight or ship in the live feed.
      Found → fly to it, open its popup, and (for a flight) watch it, so the
@@ -1657,13 +1690,13 @@ export default function Dashboard() {
   }, []);
   // Entity click handler (hoisted from JSX to comply with Rules of Hooks - Fixes #113)
   const handleEntityClick = useCallback((entity: any) => {
-    if (entity?.type === 'cctv') setActiveCamera(entity);
+    if (entity?.type === 'cctv') openCameras([entity]);
     if (entity?.type === 'live_news' && entity.url) {
       setLiveFeedUrl(entity.url);
       setLiveFeedName(entity.name);
       setLiveFeedEmbedAllowed(entity.embed_allowed !== false);
     }
-  }, []);
+  }, [openCameras]);
 
   // ── "TAKE ME SOMEWHERE LIVE" — the camera roulette ──
   // One tap: a random playable camera somewhere on Earth (the draw itself is
@@ -1687,8 +1720,8 @@ export default function Dashboard() {
     oiGlobe.current?.follow(false);
     setActiveLayers(prev => (prev.cctv ? prev : { ...prev, cctv: true }));
     setFlyToLocation({ lat: Number(pick.lat), lng: Number(pick.lng), zoom: 13, duration: 2400, ts: Date.now() });
-    setActiveCamera({ ...pick, type: 'cctv' });
-  }, [activeCamera]);
+    replaceCameras([{ ...pick, type: 'cctv' }]);
+  }, [activeCamera, replaceCameras]);
 
   /* ── SUNRISE CHASER (pipeline #14) — the panel's Watch and its ride use
      the roulette's exact contract: fly to the camera, open it in the viewer. */
@@ -1696,8 +1729,8 @@ export default function Dashboard() {
     oiGlobe.current?.follow(false);
     setActiveLayers(prev => (prev.cctv ? prev : { ...prev, cctv: true }));
     setFlyToLocation({ lat: Number(cam.lat), lng: Number(cam.lng), zoom: 13, duration: 2400, ts: Date.now() });
-    setActiveCamera({ ...cam, type: 'cctv' });
-  }, []);
+    replaceCameras([{ ...cam, type: 'cctv' }]);
+  }, [replaceCameras]);
 
   /* The roulette control's state, shared by the desktop strip button and the
      mobile floating button: always the dice icon, visibly dimmed with a small
@@ -2657,6 +2690,7 @@ export default function Dashboard() {
           flyToLocation={flyToLocation}
           alertPinIds={pinnedAlertIds}
           openCameraId={shareCameraId}
+          pickedCameras={cameraWall}
           shareFocus={shareFocus}
           focusSatellite={focusSatellite}
           scanTargets={scanTargets}
@@ -3708,16 +3742,21 @@ export default function Dashboard() {
         </motion.div>
       )}
 
-      {/* ── Camera Viewer ── */}
-      <CameraViewer
-        camera={activeCamera}
-        onClose={() => setActiveCamera(null)}
-        onLocate={(lat, lng) => setFlyToLocation({ lat, lng, ts: Date.now() })}
-        besideOi={showOi && !oiTheater}
-        onLiveVideo={handleMissionLiveVideo}
-        onPlayRadio={(station) => playRadio(station, 'stations')}
-        radioFailure={radioFailure}
-      />
+      {/* ── Camera wall: one camera, or up to eight side by side ── */}
+      {cameraWall.length > 0 && (
+        <CameraWall
+          cameras={cameraWall}
+          onClose={closeCamera}
+          onCloseAll={closeAllCameras}
+          onLocate={(lat, lng) => setFlyToLocation({ lat, lng, ts: Date.now() })}
+          besideOi={showOi && !oiTheater}
+          notice={wallNotice}
+          pulse={wallPulse}
+          onLiveVideo={handleMissionLiveVideo}
+          onPlayRadio={(station) => playRadio(station, 'stations')}
+          radioFailure={radioFailure}
+        />
+      )}
 
       {/* ── Camera Theater + Ambient TV ──
           The wall hands cameras to the full viewer above: it closes first,
@@ -3727,7 +3766,7 @@ export default function Dashboard() {
         <TheaterWall
           cameras={data.cameras ?? []}
           onClose={() => setShowWall(false)}
-          onOpenCamera={(cam) => { setShowWall(false); setActiveCamera(cam); }}
+          onOpenCamera={(cam) => { setShowWall(false); replaceCameras([cam]); }}
           onAmbient={() => { setShowWall(false); setShowAmbient(true); }}
         />
       )}
@@ -3890,7 +3929,7 @@ export default function Dashboard() {
           weatherEvents={Array.isArray(data.weather_events) ? (data.weather_events as WeatherEventLike[]) : null}
           flightData={data as Record<string, unknown>}
           onClose={() => setDossierTarget(null)}
-          onOpenCamera={(cam) => { setDossierTarget(null); setActiveCamera({ ...cam, type: 'cctv' }); }}
+          onOpenCamera={(cam) => { setDossierTarget(null); openCameras([{ ...cam, type: 'cctv' }]); }}
           onPlayRadio={(station) => playRadio(station, 'stations')}
           radioFailure={radioFailure}
           currentRadioUuid={radioStation?.uuid ?? null}
