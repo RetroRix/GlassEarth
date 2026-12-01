@@ -1,7 +1,7 @@
-import { cachedSource } from '@/lib/sourceCache';
+import { cachedSource, isStale, peekSource } from '@/lib/sourceCache';
 import type { CctvCamera } from './types';
 import { fetchHoustonTranstarIndex, matchHoustonTranstarCameras } from './houston-transtar';
-import { fetchMapLargeTableCached, joinMapLargeCodes } from './maplarge';
+import { fetchMapLargeTableCached, joinMapLargeCodes, type MapLargeCamera } from './maplarge';
 
 // Public inventory used by https://its.txdot.gov/its/District/DAL/cameras.
 // District codes come from the site's statewide district selector.
@@ -82,18 +82,22 @@ const districtFetchers = Object.keys(TEXAS_DISTRICTS).map(district => {
 });
 
 export async function fetchTexasCameras(): Promise<CctvCamera[]> {
-  // Start the MapLarge table alongside the districts: it is cached for
-  // hours, so this only costs real time on a cold process.
-  const tablePromise = fetchMapLargeTableCached().catch(() => []);
   // Cache each district independently so an outage cannot discard its last inventory.
   const results = await Promise.allSettled(districtFetchers.map(fetcher => fetcher()));
   const cameras = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   // Stamp each camera with its DriveTexas/MapLarge code (maplarge.ts), so
-  // the viewer can mint a fresh live-video URL at open time. The join is
-  // an enhancement, never a dependency: a missing or failed table leaves
-  // Texas exactly as it was — snapshots only.
-  const table = await tablePromise;
-  if (!table.length) return cameras;
+  // the viewer can mint a fresh live-video URL at open time. The table is
+  // deliberately NOT awaited: a region refresh races a fixed budget, and
+  // the join must never add an upstream's latency to it. The table is
+  // read from the source cache (stale included) and its fetch is kicked
+  // in the background when missing or stale — it lands on its own
+  // schedule (cached for hours) and later refreshes stamp from it. A
+  // missing table leaves Texas exactly as it was: snapshots only.
+  const table = peekSource<MapLargeCamera>('texas:maplarge-table', true);
+  if (!table || isStale('texas:maplarge-table')) {
+    void fetchMapLargeTableCached().catch(() => {});
+  }
+  if (!table?.length) return cameras;
   try {
     return joinMapLargeCodes(cameras, table);
   } catch {

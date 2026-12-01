@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchTexasCameras, mapTexasInventory, TEXAS_DISTRICTS } from './texas';
-import { clearSourceCache } from '@/lib/sourceCache';
+import { clearSourceCache, seedSource } from '@/lib/sourceCache';
 
 const camera = {
   icd_Id: 'IH20 @ Dallas-Tarrant CL', name: 'IH20 @ Dallas-Tarrant CL',
@@ -56,21 +56,14 @@ describe('Texas inventory', () => {
   });
 
   it('stamps the MapLarge code on a camera whose counterpart shares its coordinates', async () => {
+    // The join reads the table from the source cache — it never awaits
+    // the table's own fetch during a region refresh.
+    seedSource('texas:maplarge-table', [{
+      code: 'TX_DAL_001', description: 'IH20 @ Dallas-Tarrant CL',
+      lat: camera.latitude, lng: camera.longitude,
+    }]);
     const fetchMock = vi.fn(async (url: string) => {
       if (url.endsWith('districtCode=DAL')) return Response.json(inventory([camera]));
-      if (url.includes('maplarge.com')) {
-        return Response.json({
-          success: true,
-          data: {
-            data: {
-              name: ['TX_DAL_001'],
-              description: ['IH20 @ Dallas-Tarrant CL'],
-              XY: [`POINT (${camera.longitude} ${camera.latitude})`],
-            },
-            totals: { Records: 1 },
-          },
-        });
-      }
       return new Response('', { status: 503 });
     });
     vi.stubGlobal('fetch', fetchMock);

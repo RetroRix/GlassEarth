@@ -138,19 +138,32 @@ async function fetchMapLargePage(start: number): Promise<{ records: MapLargeCame
   return { records: parseMapLargeRows(columns), total };
 }
 
+/** One retry: a single dropped page must not cost the whole table. */
+async function fetchPageWithRetry(start: number): Promise<{ records: MapLargeCamera[]; total: number }> {
+  try {
+    return await fetchMapLargePage(start);
+  } catch {
+    return fetchMapLargePage(start);
+  }
+}
+
 /**
- * The whole cameraPoint table (~3,571 records), fetched in parallel pages.
- * Any page failing fails the fetch: a partial table would stamp a wrong,
- * patchy join, where a failed one simply serves the last good table (or,
- * cold, leaves Texas on stills — see texas.ts).
+ * The whole cameraPoint table (~3,571 records). A one-row probe learns
+ * the total, then every page is fetched in parallel — the wall time is
+ * one page's, not eight. (A single take-everything query was measured at
+ * 105 s; a 500-row page at 1–6 s.) Any page failing twice fails the
+ * fetch: a partial table would stamp a wrong, patchy join, where a
+ * failed one simply serves the last good table (or, cold, leaves Texas
+ * on stills — see texas.ts).
  */
 export async function fetchMapLargeTable(): Promise<MapLargeCamera[]> {
-  const first = await fetchMapLargePage(0);
+  const probe = await mapLargeQuery(['name'], undefined, 0, 1, TABLE_PAGE_TIMEOUT_MS);
   const starts: number[] = [];
-  for (let start = TABLE_PAGE; start < first.total; start += TABLE_PAGE) starts.push(start);
-  const rest = await Promise.all(starts.map(fetchMapLargePage));
+  for (let start = 0; start < probe.total; start += TABLE_PAGE) starts.push(start);
+  if (!starts.length) starts.push(0);
+  const pages = await Promise.all(starts.map(fetchPageWithRetry));
   const byCode = new Map<string, MapLargeCamera>();
-  for (const page of [first, ...rest]) {
+  for (const page of pages) {
     for (const record of page.records) byCode.set(record.code, record);
   }
   return [...byCode.values()];

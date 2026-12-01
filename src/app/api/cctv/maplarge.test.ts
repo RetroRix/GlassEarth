@@ -126,7 +126,8 @@ describe('fetchMapLargeTable', () => {
     vi.stubGlobal('fetch', fetchMock);
     const table = await fetchMapLargeTable();
     expect(table.map(r => r.code).sort()).toEqual(['TX_ELP_012', 'TX_ELP_250']);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // A totals probe, then the two pages in parallel.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
   it('fails the whole fetch when a page fails — no partial table', async () => {
     const fetchMock = vi.fn(async (url: string) => {
