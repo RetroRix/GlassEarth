@@ -1,4 +1,5 @@
 import { cachedSource } from '@/lib/sourceCache';
+import { isMintedStreamUrl } from '@/lib/maplarge-mint';
 import type { CctvCamera } from './types';
 
 /**
@@ -295,18 +296,10 @@ export class MapLargeMintError extends Error {
 }
 
 /** A minted URL is only ever the SkyVDN HLS playlist for this camera —
- *  anything else the upstream returns is not handed to a player. */
-export function isMintedStreamUrl(url: unknown): url is string {
-  if (typeof url !== 'string') return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:'
-      && parsed.hostname.endsWith('.skyvdn.com')
-      && parsed.pathname.endsWith('/playlist.m3u8');
-  } catch {
-    return false;
-  }
-}
+ *  anything else the upstream returns is not handed to a player. The
+ *  rule itself lives with the browser minter (one definition, both
+ *  sides) and is re-exported here for this module's callers. */
+export { isMintedStreamUrl };
 
 /**
  * Mint one camera's fresh stream URL. The token in it lives 600 s from

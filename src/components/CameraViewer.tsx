@@ -9,6 +9,7 @@ import type { RadioStation } from '@/lib/stations';
 import { registerVideo, showLook } from '@/lib/vision/store';
 import { clearStreamDead, deriveFeedBadge, isStreamDead, LIVE_VIDEO_KINDS, markStreamDead, type BadgeMediaKind } from '@/lib/feed-badge';
 import { usePlaceholder } from '@/lib/placeholder-check';
+import { mintStreamUrlInBrowser } from '@/lib/maplarge-mint';
 import { LOOK_MEDIA_CLASS } from '@/lib/sensor-looks';
 import CameraVision, { VisionReport } from './CameraVision';
 import FeedBadgeView from './FeedBadge';
@@ -225,6 +226,15 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
    * a mint that failed is not retried until the camera is reopened.
    * A camera whose stream already died this session starts degraded,
    * so it is not resolved again either.
+   *
+   * The mint runs IN THIS BROWSER first (the way DriveTexas itself
+   * does it): the SkyVDN token is bound to the network identity that
+   * mints / first plays it, so a URL minted by our server answers 401
+   * to the visitor — measured on production 2026-12-01, when exactly
+   * that failure left Texas cameras on their stills (or on a black
+   * tile) in a rendered check. The server resolver remains as the
+   * fallback for visitors whose network blocks MapLarge directly; its
+   * URL still plays when the visitor is its first player.
    */
   const txCode: string | null = !degraded && camera?.stream_code && (camera.stream_type || 'jpg') === 'jpg'
     ? String(camera.stream_code)
@@ -238,16 +248,41 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
     const camId = String(camera.id);
     if (txStream?.id === camId || txFailedFor === camId) return;
     let live = true;
-    fetch(`/api/cctv/texas/stream?code=${encodeURIComponent(txCode)}`, { signal: AbortSignal.timeout(70_000) })
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => {
+    (async () => {
+      try {
+        const url = await mintStreamUrlInBrowser(txCode);
+        if (live) setTxStream({ id: camId, url });
+        return;
+      } catch { /* fall through to the server resolver */ }
+      try {
+        const r = await fetch(`/api/cctv/texas/stream?code=${encodeURIComponent(txCode)}`, { signal: AbortSignal.timeout(70_000) });
+        const d = r.ok ? await r.json() : null;
         if (!live) return;
         if (typeof d?.stream_url === 'string' && d.stream_url) setTxStream({ id: camId, url: d.stream_url });
         else setTxFailedFor(camId);
-      })
-      .catch(() => { if (live) setTxFailedFor(camId); });
+      } catch {
+        if (live) setTxFailedFor(camId);
+      }
+    })();
     return () => { live = false; };
   }, [txCode, camera, txStream, txFailedFor]);
+
+  /* Swap watchdog: a minted stream that never produces a frame must
+     not sit on a black tile. hls.js retries some failures (a refused
+     playlist among them) without ever calling them fatal, so the
+     fatal-error degrade below cannot be the only way back. If no
+     video frame has arrived 20 s after the swap, the stream is dead
+     for this session and the camera returns to its snapshot wearing
+     LIVE STILL — the picture it can honestly show. */
+  useEffect(() => {
+    if (!camera || !txStreamUrl || videoReady) return;
+    const camId = camera.id;
+    const timer = setTimeout(() => {
+      markStreamDead(camId);
+      setDegradedFor(camId);
+    }, 20_000);
+    return () => clearTimeout(timer);
+  }, [camera, txStreamUrl, videoReady]);
 
   const streamType = degraded ? 'jpg' : resolvedEmbed ? 'iframe' : txStreamUrl ? 'hls' : (camera?.stream_type || 'jpg');
   const streamUrl: string | undefined = resolvedEmbed || txStreamUrl || camera?.stream_url;
