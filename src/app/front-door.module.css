@@ -181,7 +181,9 @@
   text-shadow: 0 2px 18px rgba(0, 0, 0, 0.7);
 }
 
-.cta {
+/* Specificity must beat `.root a` (0,1,1), which otherwise paints the
+   button's text cyan-soft and washes it out on the cyan pill. */
+.root .cta {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -190,9 +192,10 @@
   min-height: 60px;
   padding: 16px 38px;
   font-family: var(--fd-display);
-  font-weight: 700;
+  font-weight: 800;
   font-size: 1.12rem;
   color: #03222b;
+  -webkit-text-fill-color: #03222b;
   background: linear-gradient(180deg, var(--fd-cyan-soft), var(--fd-cyan));
   border: none;
   border-radius: 999px;
