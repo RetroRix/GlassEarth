@@ -1,6 +1,7 @@
 import { cachedSource } from '@/lib/sourceCache';
 import type { CctvCamera } from './types';
 import { fetchHoustonTranstarIndex, matchHoustonTranstarCameras } from './houston-transtar';
+import { fetchMapLargeTableCached, joinMapLargeCodes } from './maplarge';
 
 // Public inventory used by https://its.txdot.gov/its/District/DAL/cameras.
 // District codes come from the site's statewide district selector.
@@ -81,7 +82,21 @@ const districtFetchers = Object.keys(TEXAS_DISTRICTS).map(district => {
 });
 
 export async function fetchTexasCameras(): Promise<CctvCamera[]> {
+  // Start the MapLarge table alongside the districts: it is cached for
+  // hours, so this only costs real time on a cold process.
+  const tablePromise = fetchMapLargeTableCached().catch(() => []);
   // Cache each district independently so an outage cannot discard its last inventory.
   const results = await Promise.allSettled(districtFetchers.map(fetcher => fetcher()));
-  return results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  const cameras = results.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+  // Stamp each camera with its DriveTexas/MapLarge code (maplarge.ts), so
+  // the viewer can mint a fresh live-video URL at open time. The join is
+  // an enhancement, never a dependency: a missing or failed table leaves
+  // Texas exactly as it was — snapshots only.
+  const table = await tablePromise;
+  if (!table.length) return cameras;
+  try {
+    return joinMapLargeCodes(cameras, table);
+  } catch {
+    return cameras;
+  }
 }

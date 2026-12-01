@@ -12,6 +12,15 @@ export interface CctvCamera {
   /** Live video stream (HLS .m3u8) or embed URL (YouTube/rtsp.me) */
   stream_url?: string;
   stream_type?: CctvStreamType;
+  /**
+   * A code the viewer can exchange for a fresh stream URL at open time,
+   * for sources whose stream URLs are too short-lived to catalogue
+   * (Texas/MapLarge: the token dies 600 s after minting, so only the
+   * camera's stable code is stored — see maplarge.ts). The camera's
+   * stream_type stays 'jpg' with its snapshot as the standing picture;
+   * the code is a capability, not a claim that video is playing.
+   */
+  stream_code?: string;
   external_url?: string;
   source: string;
 }

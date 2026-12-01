@@ -7,7 +7,7 @@ import Hls from 'hls.js';
 import { isHostedOffPlatform, liveFeedAtSource, localEmbed, needsResolution, offPlatformView } from '@/lib/camera-feed';
 import type { RadioStation } from '@/lib/stations';
 import { registerVideo, showLook } from '@/lib/vision/store';
-import { clearStreamDead, deriveFeedBadge, isStreamDead, markStreamDead, type BadgeMediaKind } from '@/lib/feed-badge';
+import { clearStreamDead, deriveFeedBadge, isStreamDead, LIVE_VIDEO_KINDS, markStreamDead, type BadgeMediaKind } from '@/lib/feed-badge';
 import { usePlaceholder } from '@/lib/placeholder-check';
 import { LOOK_MEDIA_CLASS } from '@/lib/sensor-looks';
 import CameraVision, { VisionReport } from './CameraVision';
@@ -214,8 +214,43 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
     return () => { live = false; };
   }, [resolveKey]);
 
-  const streamType = degraded ? 'jpg' : resolvedEmbed ? 'iframe' : (camera?.stream_type || 'jpg');
-  const streamUrl: string | undefined = resolvedEmbed || camera?.stream_url;
+  /**
+   * Texas live video: the catalogue carries only the camera's MapLarge
+   * code, because the stream URL it resolves to carries a 10-minute
+   * token. The snapshot is already on screen while the mint runs; when
+   * the URL lands the picture swaps to live HLS, and on any failure —
+   * a slow mint, a missing stream — nothing changes at all and the
+   * camera stays the honest LIVE STILL it opened as. Keyed by camera
+   * id like the other per-opening state, and attempted once per opening:
+   * a mint that failed is not retried until the camera is reopened.
+   * A camera whose stream already died this session starts degraded,
+   * so it is not resolved again either.
+   */
+  const txCode: string | null = !degraded && camera?.stream_code && (camera.stream_type || 'jpg') === 'jpg'
+    ? String(camera.stream_code)
+    : null;
+  const [txStream, setTxStream] = useState<{ id: string; url: string } | null>(null);
+  const [txFailedFor, setTxFailedFor] = useState<string | null>(null);
+  const txStreamUrl = txStream && camera && txStream.id === String(camera.id) ? txStream.url : undefined;
+
+  useEffect(() => {
+    if (!txCode || !camera) return;
+    const camId = String(camera.id);
+    if (txStream?.id === camId || txFailedFor === camId) return;
+    let live = true;
+    fetch(`/api/cctv/texas/stream?code=${encodeURIComponent(txCode)}`, { signal: AbortSignal.timeout(70_000) })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!live) return;
+        if (typeof d?.stream_url === 'string' && d.stream_url) setTxStream({ id: camId, url: d.stream_url });
+        else setTxFailedFor(camId);
+      })
+      .catch(() => { if (live) setTxFailedFor(camId); });
+    return () => { live = false; };
+  }, [txCode, camera, txStream, txFailedFor]);
+
+  const streamType = degraded ? 'jpg' : resolvedEmbed ? 'iframe' : txStreamUrl ? 'hls' : (camera?.stream_type || 'jpg');
+  const streamUrl: string | undefined = resolvedEmbed || txStreamUrl || camera?.stream_url;
   const view = offPlatformView({ hostedOffPlatform, resolving, resolvedEmbed, offline });
   const externalOnly = view !== 'inline';
 
@@ -228,9 +263,18 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
      the check runs only once a snapshot frame has arrived. */
   const snapshotShown = !externalOnly && streamType === 'jpg' && frameAt !== null && !error;
   const placeholder = usePlaceholder(camera?.feed_url ?? null, snapshotShown);
+  /* While a Texas swap buffers, the picture on screen is still the
+     snapshot — so the badge keeps describing it as one, and only calls
+     it video once a video frame exists. */
+  const badgeMediaKind = (resolvedEmbed ? 'iframe' : txStreamUrl && !videoReady ? 'jpg' : streamType) as BadgeMediaKind;
   const viewerBadge = !camera ? null : deriveFeedBadge({
-    mediaKind: (resolvedEmbed ? 'iframe' : streamType) as BadgeMediaKind,
-    state: degraded ? 'degraded' : (videoReady || frameAt !== null) ? 'playing' : 'not-ready',
+    mediaKind: badgeMediaKind,
+    /* A moving kind is playing only when the video itself has produced
+       a frame — a Texas camera that showed its snapshot before the swap
+       must not wear LIVE VIDEO off the snapshot's arrival time. A still
+       kind plays by its frame arriving, as before. */
+    state: degraded ? 'degraded'
+      : (LIVE_VIDEO_KINDS.has(badgeMediaKind) ? videoReady : frameAt !== null) ? 'playing' : 'not-ready',
     hasSnapshot: Boolean(camera.feed_url),
     placeholder,
   });
@@ -256,7 +300,9 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
     if (!camera) return;
     setLoading(true);
     setError(false);
-    setImageUrl(null);
+    /* A Texas swap keeps its snapshot: it stays on screen under the
+       buffering video until the first video frame replaces it. */
+    if (!txStreamUrl) setImageUrl(null);
 
     // Cleanup previous HLS instance
     if (hlsRef.current) {
@@ -269,11 +315,11 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
       return;
     }
 
-    if (streamType === 'hls' && camera.stream_url) {
+    if (streamType === 'hls' && streamUrl) {
       if (Hls.isSupported() && videoRef.current) {
         const hls = new Hls({ enableWorker: false });
         hlsRef.current = hls;
-        hls.loadSource(camera.stream_url);
+        hls.loadSource(streamUrl);
         hls.attachMedia(videoRef.current);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           setLoading(false);
@@ -286,7 +332,7 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
           if (data.fatal) { markStreamDead(camera.id); if (camera.feed_url) setDegradedFor(camera.id); else setError(true); }
         });
       } else if (videoRef.current?.canPlayType('application/vnd.apple.mpegurl')) {
-        videoRef.current.src = camera.stream_url;
+        videoRef.current.src = streamUrl;
         videoRef.current.addEventListener('loadedmetadata', () => {
           setLoading(false);
           videoRef.current?.play().catch(() => {});
@@ -461,7 +507,7 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
             }} />
             <div className="absolute inset-0 pointer-events-none z-20 shadow-[inset_0_0_50px_rgba(0,0,0,0.8)]" />
 
-            {loading && !error && !externalOnly && (
+            {loading && !error && !externalOnly && !(txStreamUrl && imageUrl) && (
               <div className="absolute inset-0 flex items-center justify-center bg-black/90 z-30 backdrop-blur-sm">
                 <div className="text-center">
                   <div className="w-6 h-6 border-2 border-t-transparent rounded-full animate-spin mx-auto mb-3" style={{ borderColor: 'var(--gold-dim)', borderTopColor: 'transparent' }} />
@@ -556,6 +602,18 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
                 onError={() => { setLoading(false); setError(true); }}
               />
             ) : null}
+
+            {/* A Texas camera mid-swap: its last snapshot stays up while the
+                minted stream buffers underneath, and lifts the moment the
+                video produces a frame — no black tile, no spinner. */}
+            {streamType === 'hls' && txStreamUrl && !videoReady && imageUrl && (
+              <img
+                src={imageUrl}
+                alt=""
+                aria-hidden
+                className={`absolute inset-0 w-full h-full z-[15] ${LOOK_MEDIA_CLASS} ${fullscreen ? 'object-contain' : 'object-cover'}`}
+              />
+            )}
 
             {/* Built-in analysis: counted on the reader's device, and what OI Assist sees. */}
             <CameraVision camera={camera} fit={fullscreen ? 'contain' : 'cover'} ready={ready} />

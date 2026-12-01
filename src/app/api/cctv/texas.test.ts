@@ -48,7 +48,51 @@ describe('Texas inventory', () => {
     vi.stubGlobal('fetch', fetchMock);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await fetchTexasCameras()).toHaveLength(1);
-    expect(fetchMock).toHaveBeenCalledTimes(Object.keys(TEXAS_DISTRICTS).length);
+    // Every district is attempted. (The MapLarge table fetch rides along
+    // since the live-video join; it is not a district call.)
+    const districtCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('GetCctvStatusListByDistrict'));
+    expect(districtCalls).toHaveLength(Object.keys(TEXAS_DISTRICTS).length);
+    vi.restoreAllMocks();
+  });
+
+  it('stamps the MapLarge code on a camera whose counterpart shares its coordinates', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('districtCode=DAL')) return Response.json(inventory([camera]));
+      if (url.includes('maplarge.com')) {
+        return Response.json({
+          success: true,
+          data: {
+            data: {
+              name: ['TX_DAL_001'],
+              description: ['IH20 @ Dallas-Tarrant CL'],
+              XY: [`POINT (${camera.longitude} ${camera.latitude})`],
+            },
+            totals: { Records: 1 },
+          },
+        });
+      }
+      return new Response('', { status: 503 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cameras = await fetchTexasCameras();
+    expect(cameras).toHaveLength(1);
+    expect(cameras[0].stream_code).toBe('TX_DAL_001');
+    // The stamp is a capability only — the camera stays a snapshot camera.
+    expect(cameras[0].stream_type).toBe('jpg');
+    vi.restoreAllMocks();
+  });
+
+  it('degrades to snapshots only when the MapLarge table is unavailable', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('districtCode=DAL')) return Response.json(inventory([camera]));
+      return new Response('', { status: 503 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const cameras = await fetchTexasCameras();
+    expect(cameras).toHaveLength(1);
+    expect(cameras[0].stream_code).toBeUndefined();
     vi.restoreAllMocks();
   });
 });
