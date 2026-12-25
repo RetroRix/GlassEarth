@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo, useReducer, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Layers, BarChart3, Newspaper, Search, X, Globe, MapPinned, Route, Satellite, Moon, Sun, ExternalLink, AlertTriangle, Activity, Database, Wifi, Play, Network, Crosshair, Bluetooth, Pentagon, Radio , PenLine, Orbit, LayoutGrid, Tv, Plane, RadioTower, AudioLines, Dices, Home, ArrowLeft, Pin, PinOff, Telescope, Bell } from 'lucide-react';
+import { Layers, BarChart3, Newspaper, Search, X, Globe, MapPinned, Route, Satellite, Moon, Sun, ExternalLink, AlertTriangle, Activity, Database, Wifi, Play, Network, Crosshair, Bluetooth, Pentagon, Radio , PenLine, Orbit, LayoutGrid, Tv, Plane, RadioTower, AudioLines, Dices, Home, ArrowLeft, Pin, PinOff, Telescope, Bell, ScanEye } from 'lucide-react';
 import { type TerrainStatus } from '@/lib/map-terrain';
 import { loadCameraCatalog, mergeCameraCatalog } from '@/lib/camera-catalog';
 import { pickRouletteCamera, rouletteControlState, shouldShowRouletteFab, type WallCamera } from '@/lib/theater-wall';
@@ -64,6 +64,7 @@ const TvWall = dynamic(() => import('@/components/TvWall'), { ssr: false });
 const OsirisMap = dynamic(() => import('@/components/OsirisMap'), { ssr: false });
 const LayerPanel = dynamic(() => import('@/components/LayerPanel'));
 const SpaceCam = dynamic(() => import('@/components/SpaceCam'), { ssr: false });
+const ArSkyView = dynamic(() => import('@/components/ArSkyView'), { ssr: false });
 const CameraWall = dynamic(() => import('@/components/CameraWall'));
 const TheaterWall = dynamic(() => import('@/components/TheaterWall'), { ssr: false });
 const AmbientTv = dynamic(() => import('@/components/AmbientTv'), { ssr: false });
@@ -433,6 +434,7 @@ export default function Dashboard() {
     setMissionCompareSwipedAt(Date.now());
   }, []);
   const [showSpotting, setShowSpotting] = useState(false);
+  const [showArSky, setShowArSky] = useState(false);
   const [showScmPanel, setShowScmPanel] = useState(true);
   const [showDrawing, setShowDrawing] = useState(false);
   const [drawMode, setDrawMode] = useState<DrawMode | null>(null);
@@ -3152,6 +3154,13 @@ export default function Dashboard() {
         </div>
 
         <div className="relative group">
+          <button onClick={() => { setShowArSky(true); setShowSpotting(false); setShowTv(false); setShowSpaceCam(false); setShowMarkets(false); setShowAlerts(false); }} className="relative w-8 h-8 rounded-full flex items-center justify-center transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/50" title="AR Sky — point your phone at the sky to see live aircraft" aria-label="AR Sky">
+            <ScanEye className="w-4 h-4 text-white/60" />
+          </button>
+          <span className="absolute right-11 top-1/2 -translate-y-1/2 px-2 py-1 text-[9px] font-mono tracking-wider text-white/80 bg-black/80 backdrop-blur-sm rounded whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity pointer-events-none">AR SKY</span>
+        </div>
+
+        <div className="relative group">
           <button onClick={() => { setShowLookUp(!showLookUp); setShowSpotting(false); setShowTuner(false); setShowStations(false); setShowTv(false); setShowSpaceCam(false); setShowMarkets(false); setShowAlerts(false); }} className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-white/50 ${showLookUp ? 'bg-[var(--gold-primary)]/20' : 'hover:bg-white/10'}`} title="Look Up! — next ISS passes, satellites and aircraft overhead" aria-label="Look Up" aria-expanded={showLookUp}>
             <Telescope className={`w-4 h-4 ${showLookUp ? 'text-[var(--gold-primary)]' : 'text-white/60'}`} />
           </button>
@@ -3870,6 +3879,13 @@ export default function Dashboard() {
           onClose={() => setShowSpotting(false)}
           onFlyTo={(lat, lng) => setFlyToLocation({ lat, lng, ts: Date.now() })}
         />
+      )}
+
+      {/* ── AR Sky — fullscreen augmented-reality aircraft view; it
+          guards its own permissions and failures, so opening it can
+          never take the map down ── */}
+      {showArSky && (
+        <ArSkyView onClose={() => setShowArSky(false)} />
       )}
 
       {/* ── Look Up panel — ISS passes + overhead satellites/aircraft ── */}
