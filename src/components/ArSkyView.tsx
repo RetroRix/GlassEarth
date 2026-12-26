@@ -26,8 +26,10 @@ import {
  * The view is deliberately self-contained and defensive, in the app's
  * house pattern (SmartAlertsPanel reads the same feed the same way):
  * it fetches /api/flights itself on the page's own 30-second cadence,
- * asks for location, then camera, then motion — in that order, each in
- * plain language — and every refusal lands on a readable message with
+ * asks for location, camera, and motion — each in plain language
+ * (on iOS the motion prompt fires the instant Start is tapped, ahead
+ * of the others, because Safari only honours that ask inside the tap
+ * itself) — and every refusal lands on a readable message with
  * a way back to the map. Nothing in here can take the map down: the
  * view renders in a portal above it and every failure is local.
  *
@@ -163,6 +165,20 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
   }, []);
 
   const start = useCallback(async () => {
+    /* iOS motion permission MUST be requested synchronously inside the
+       tap: Safari/WKWebView only honours DeviceOrientationEvent
+       .requestPermission() while the user-gesture call stack is alive.
+       After any await it resolves 'denied' WITHOUT ever showing the
+       prompt — so it is invoked here, first, before a single await,
+       and the promise is only read at step 3 below. Browsers without
+       requestPermission need no ask and skip this entirely. */
+    let motionPermission: Promise<'granted' | 'denied'> | null = null;
+    if (typeof DeviceOrientationEvent !== 'undefined') {
+      const doe = DeviceOrientationEvent as unknown as OrientationEventWithPermission;
+      if (doe && typeof doe.requestPermission === 'function') {
+        motionPermission = doe.requestPermission().catch(() => 'denied' as const);
+      }
+    }
     setPhase('starting');
     try {
       /* 1 — Location. Without it there is no "around you" to compute. */
@@ -206,14 +222,15 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
       streamRef.current = media;
       setStream(media);
 
-      /* 3 — Motion. iOS asks; Android just starts. */
+      /* 3 — Motion. On iOS the ask already happened, synchronously, in
+         the tap (see the top of start); here we only read its answer.
+         Android and other browsers without requestPermission just start. */
       setStartStep('Asking for motion sensors…');
       if (typeof DeviceOrientationEvent === 'undefined') {
         throw new Error('This device does not report motion sensors, so AR Sky cannot tell where you are pointing.');
       }
-      const doe = DeviceOrientationEvent as unknown as OrientationEventWithPermission;
-      if (doe && typeof doe.requestPermission === 'function') {
-        const answer = await doe.requestPermission().catch(() => 'denied' as const);
+      if (motionPermission) {
+        const answer = await motionPermission;
         if (answer !== 'granted') {
           throw new Error('Motion blocked — AR Sky needs motion access to know where your phone is pointing. Allow motion sensors, then try again.');
         }
@@ -395,7 +412,7 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
         </div>
       )}
 
-      {/* Intro — what this is, and the three asks, in order */}
+      {/* Intro — what this is, and the three asks */}
       {(phase === 'intro' || phase === 'starting') && (
         <div className="absolute inset-0 z-30 flex items-center justify-center p-4">
           <div className={`w-[min(92vw,420px)] p-4 ${panel}`}>
@@ -408,9 +425,9 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
               flight feed as the map, placed by your position and where the phone is pointing.
             </p>
             <div className="mt-3 space-y-2 font-mono text-[10px] leading-relaxed tracking-wider text-white/60">
-              <div className="flex gap-2"><LocateFixed className="h-3.5 w-3.5 shrink-0 text-[var(--gold-primary)]" /><span><span className="text-white/85">1 · LOCATION</span> — so aircraft can be placed around you.</span></div>
-              <div className="flex gap-2"><Camera className="h-3.5 w-3.5 shrink-0 text-[var(--gold-primary)]" /><span><span className="text-white/85">2 · CAMERA</span> — the rear camera becomes the sky behind the labels. Nothing is recorded or sent anywhere.</span></div>
-              <div className="flex gap-2"><Compass className="h-3.5 w-3.5 shrink-0 text-[var(--gold-primary)]" /><span><span className="text-white/85">3 · MOTION</span> — so the labels follow where you point. On iPhone this asks separately.</span></div>
+              <div className="flex gap-2"><LocateFixed className="h-3.5 w-3.5 shrink-0 text-[var(--gold-primary)]" /><span><span className="text-white/85">LOCATION</span> — so aircraft can be placed around you.</span></div>
+              <div className="flex gap-2"><Camera className="h-3.5 w-3.5 shrink-0 text-[var(--gold-primary)]" /><span><span className="text-white/85">CAMERA</span> — the rear camera becomes the sky behind the labels. Nothing is recorded or sent anywhere.</span></div>
+              <div className="flex gap-2"><Compass className="h-3.5 w-3.5 shrink-0 text-[var(--gold-primary)]" /><span><span className="text-white/85">MOTION</span> — so the labels follow where you point. On iPhone this one pops up first, the moment you tap Start.</span></div>
             </div>
             <p className="mt-3 font-mono text-[8px] uppercase leading-relaxed tracking-wider text-white/35">
               Works best outdoors. Phone compasses drift a little, so a label can sit a few degrees off its aircraft.
