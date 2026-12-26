@@ -3484,17 +3484,34 @@ export default function Dashboard() {
                 // phone could not open it at all. It sits next to SEARCH
                 // because both answer "take me somewhere".
                 { id: 'route' as const, icon: Route, label: 'ROUTE' },
+                // AR Sky shipped in the desktop tool strip only, so the one
+                // device it exists for — a phone — had no way to open it.
+                { id: 'arsky' as const, icon: ScanEye, label: 'AR SKY' },
                 { id: 'remote' as const, icon: Bluetooth, label: 'REMOTE' },
               ].map(tab => {
                 // Routing opens the planner at the top of the screen rather than
                 // the bottom drawer — it needs the room above the keyboard, and
                 // guidance has to stay readable while you drive.
                 const isRoute = tab.id === 'route';
-                const active = isRoute ? showDirections || Boolean(navSession) : mobilePanel === tab.id;
+                const isArSky = tab.id === 'arsky';
+                const active = isRoute ? showDirections || Boolean(navSession) : isArSky ? showArSky : mobilePanel === tab.id;
                 return (
                   <button
                     key={tab.id}
                     onClick={() => {
+                      if (isArSky) {
+                        // Fullscreen AR view, not a drawer panel — the same
+                        // action as the desktop tool-strip button, plus
+                        // closing any open mobile drawer.
+                        setMobilePanel(null);
+                        setShowArSky(true);
+                        setShowSpotting(false);
+                        setShowTv(false);
+                        setShowSpaceCam(false);
+                        setShowMarkets(false);
+                        setShowAlerts(false);
+                        return;
+                      }
                       if (isRoute) {
                         // Mid-drive this must not touch anything: closing the
                         // planner clears the active route, which would take the
