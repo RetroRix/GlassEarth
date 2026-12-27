@@ -366,6 +366,8 @@ const FIRST_WAVE = [
   { lat: 33.0, lon: -84.0 }, // Southeast (Atlanta)
   { lat: 42.0, lon: -88.0 }, // Midwest (Chicago)
   { lat: 30.0, lon: -97.0 }, // Texas (Dallas/Houston)
+  { lat: 33.0, lon: -106.5 }, // Southwest (El Paso/Albuquerque/Tucson)
+  { lat: 39.0, lon: -106.0 }, // Rockies (Denver/Front Range/Utah)
   { lat: 34.0, lon: -118.0 }, // SoCal (LA)
   { lat: 50.0, lon: 15.0 }, // Central Europe
   { lat: 51.5, lon: -1.0 }, // UK / Ireland
@@ -386,6 +388,20 @@ const freshHeaders = (total: number) => ({
   'Cache-Control': total < 100 ? 'no-store, max-age=0' : 'public, s-maxage=60, stale-while-revalidate=120',
 });
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, max-age=0' };
+
+/** Headers for a payload about to be served: partial payloads are NEVER
+    edge-cached, whatever their total — a region-incomplete sweep is one
+    instance's interim answer, and edge-caching one is how a degraded
+    snapshot got served to everyone as if it were the whole sky. */
+const headersFor = (p: FlightPayload) =>
+  p.partial ? NO_STORE_HEADERS : freshHeaders(p.total ?? 0);
+
+/** How long a cached payload may be served stale while background
+    refreshes try to land. Past this, a request stops taking the cache on
+    faith and refreshes synchronously: a throttled instance whose sweeps
+    keep dying (the empty-sweep throw leaves the cache untouched) would
+    otherwise serve its last payload forever. */
+const STALE_MAX_SERVE_MS = 5 * 60_000;
 
 /** Military feeds (both providers), drained into the accumulator. Returns
     how many military aircraft they contributed. */
@@ -463,10 +479,18 @@ async function refreshOpenSkySnapshot(): Promise<boolean> {
   return osSnapshot.length > 0;
 }
 
+/** Delay before the single retry of an adsb.lol region that answered
+    empty. The common failure is transient egress-IP throttling (an empty
+    200, not an error), and a short pause clears it far more often than an
+    immediate second hit — which would just draw another empty. */
+const LOL_RETRY_DELAY_MS = 1500;
+
 /** adsb.lol regional sweep over the given regions. The pool stays at 5: a
     wider fan-out measured worse (8-concurrent halved the aircraft returned,
-    i.e. the provider throttles). Returns the lol count and the regions that
-    answered empty, for the adsb.fi fallback. */
+    i.e. the provider throttles). Each region that answers empty is retried
+    ONCE after a short delay before it is consigned to the paced adsb.fi
+    fallback. Returns the lol count and the regions still empty after the
+    retry, for the fallback. */
 async function sweepLolRegions(
   regions: { lat: number; lon: number }[],
   allRaw: Array<Record<string, unknown>>,
@@ -478,10 +502,19 @@ async function sweepLolRegions(
   for (let i = 0; i < regions.length; i += POOL) {
     const batch = regions.slice(i, i + POOL);
     const results = await Promise.all(batch.map(r => fetchAdsbLolRegion(r.lat, r.lon)));
+    const missed: { lat: number; lon: number }[] = [];
     results.forEach((ac, j) => {
       if (ac.length) ingestAc(ac, allRaw, seenHex);
-      else empty.push(batch[j]);
+      else missed.push(batch[j]);
     });
+    if (missed.length) {
+      await new Promise(resolve => setTimeout(resolve, LOL_RETRY_DELAY_MS));
+      const retries = await Promise.all(missed.map(r => fetchAdsbLolRegion(r.lat, r.lon)));
+      retries.forEach((ac, j) => {
+        if (ac.length) ingestAc(ac, allRaw, seenHex);
+        else empty.push(missed[j]);
+      });
+    }
   }
   return { count: allRaw.length - before, empty };
 }
@@ -489,14 +522,18 @@ async function sweepLolRegions(
 /** adsb.fi fallback for regions adsb.lol answered empty, under a time
     budget. adsb.fi allows roughly one request per second and soft-throttles
     over that by returning 200 with an empty array, so the fallback is paced
-    and never the parallel primary. Regions the budget skips are retried on
-    the next cache cycle. */
+    and never the parallel primary. Returns the fi count AND the regions
+    that ended the sweep still empty — answered empty by fi too, or never
+    attempted because the budget ran out. The caller flags any payload with
+    unfilled regions partial: it is not the whole sky and must not be
+    cached or served as if it were. */
 async function sweepFiFallback(
   emptyRegions: { lat: number; lon: number }[],
   allRaw: Array<Record<string, unknown>>,
   seenHex: Set<string>,
-): Promise<number> {
+): Promise<{ count: number; unfilled: { lat: number; lon: number }[] }> {
   const before = allRaw.length;
+  const filled = new Set<{ lat: number; lon: number }>();
   const FALLBACK_BUDGET_MS = 20_000;
   const fallbackStart = Date.now();
   let fiCursor = 0;
@@ -504,12 +541,16 @@ async function sweepFiFallback(
     while (fiCursor < emptyRegions.length) {
       if (Date.now() - fallbackStart > FALLBACK_BUDGET_MS) return;
       const r = emptyRegions[fiCursor++];
-      ingestAc(await fetchAdsbFiRegion(r.lat, r.lon), allRaw, seenHex);
+      const ac = await fetchAdsbFiRegion(r.lat, r.lon);
+      if (ac.length) {
+        ingestAc(ac, allRaw, seenHex);
+        filled.add(r);
+      }
       await new Promise(resolve => setTimeout(resolve, 400));
     }
   };
   await Promise.all([fiWorker(), fiWorker(), fiWorker()]);
-  return allRaw.length - before;
+  return { count: allRaw.length - before, unfilled: emptyRegions.filter(r => !filled.has(r)) };
 }
 
 /** Classify the accumulated raw aircraft and build the response payload. */
@@ -573,6 +614,7 @@ async function runCommunitySweep(): Promise<FlightPayload> {
   let milCount = 0;
   let lolCount = 0;
   let fiRegionalCount = 0;
+  let regionsMissing = 0;
   let workFailed = false;
   const work = (async () => {
     const [m, lol] = await Promise.all([
@@ -581,7 +623,15 @@ async function runCommunitySweep(): Promise<FlightPayload> {
     ]);
     milCount = m;
     lolCount = lol.count;
-    fiRegionalCount = await sweepFiFallback(lol.empty, allRaw, seenHex);
+    const fi = await sweepFiFallback(lol.empty, allRaw, seenHex);
+    fiRegionalCount = fi.count;
+    regionsMissing = fi.unfilled.length;
+    if (regionsMissing > 0) {
+      console.warn(
+        `[OSIRIS] flight sweep incomplete: ${regionsMissing} region(s) empty after both providers:`,
+        fi.unfilled.map(r => `${r.lat},${r.lon}`).join(' '),
+      );
+    }
   })().catch(() => {
     /* A step failed outright (not just an empty region — the per-region
        fetchers already swallow those). Keep whatever accumulated so far. */
@@ -611,7 +661,12 @@ async function runCommunitySweep(): Promise<FlightPayload> {
     milCount,
     lolCount,
     fiRegionalCount,
-    ...(timedOut || workFailed ? { partial: true } : {}),
+    /* Partial when the sweep timed out, a step failed outright, OR any
+       region ended empty after both providers. The third case is the one
+       that shipped a hole over the US Southwest as a "complete" payload:
+       the totals looked healthy, so it was cached and edge-served while
+       whole regions contributed nothing. */
+    ...(timedOut || workFailed || regionsMissing > 0 ? { partial: true } : {}),
   });
 }
 
@@ -628,12 +683,15 @@ async function runOpenSkySweep(): Promise<FlightPayload> {
   ingestAc(osSnapshot, allRaw, seenHex);
   let lolCount = 0;
   let fiRegionalCount = 0;
+  let regionsMissing = 0;
   let source = 'opensky-auth';
   if (!openSkyWorked) {
     source = 'community';
     const lol = await sweepLolRegions(REGIONS, allRaw, seenHex);
     lolCount = lol.count;
-    fiRegionalCount = await sweepFiFallback(lol.empty, allRaw, seenHex);
+    const fi = await sweepFiFallback(lol.empty, allRaw, seenHex);
+    fiRegionalCount = fi.count;
+    regionsMissing = fi.unfilled.length;
     if (allRaw.length === 0) {
       console.error(
         '[OSIRIS] every flight provider returned zero aircraft — ' +
@@ -642,10 +700,16 @@ async function runOpenSkySweep(): Promise<FlightPayload> {
       );
     }
   }
-  return buildPayload(allRaw, { source, milCount, lolCount, fiRegionalCount });
+  return buildPayload(allRaw, {
+    source,
+    milCount,
+    lolCount,
+    fiRegionalCount,
+    ...(regionsMissing > 0 ? { partial: true } : {}),
+  });
 }
 
-/** Fast first wave for a cold instance: military feeds + the 12 densest
+/** Fast first wave for a cold instance: military feeds + the 14 densest
     regions, concurrently. No adsb.fi fallback — speed matters more than the
     last few quiet regions here; the full sweep behind the response covers
     them. The payload is marked partial and never cached. */
@@ -705,8 +769,17 @@ async function getFreshFlights(): Promise<FlightPayload> {
   })();
   try {
     const data = await fetchPromise;
-    cachedData = data;
-    lastFetchTime = Date.now();
+    /* A partial payload never displaces a more complete cached one: a
+       deadline-truncated or region-incomplete sweep used to evict the
+       last good full payload and reset the freshness clock, so the map
+       then served the degraded picture as "fresh" for a whole TTL. The
+       caller still gets the partial it awaited; the cache keeps the
+       better payload and its original timestamp, so the stale path
+       keeps driving refreshes until a complete sweep lands. */
+    if (!(data.partial && cachedData && !cachedData.partial)) {
+      cachedData = data;
+      lastFetchTime = Date.now();
+    }
     return data;
   } finally {
     fetchPromise = null;
@@ -718,23 +791,41 @@ export async function GET() {
 
   // Fresh cache: answer immediately.
   if (cachedData && now - lastFetchTime < CACHE_TTL) {
-    return NextResponse.json(cachedData, { headers: freshHeaders(cachedData.total ?? 0) });
+    return NextResponse.json(cachedData, { headers: headersFor(cachedData) });
   }
 
-  // Stale cache: answer from it now and refresh behind the response — a
-  // visitor never waits out a sweep for data that is at most 90 seconds old.
-  if (cachedData) {
+  // Stale cache, still young: answer from it now and refresh behind the
+  // response — a visitor never waits out a sweep for data that is at most
+  // a few minutes old.
+  if (cachedData && now - lastFetchTime <= STALE_MAX_SERVE_MS) {
     after(() => {
       void getFreshFlights().catch(e => console.error('[OSIRIS] Background flight refresh failed:', e));
     });
     return NextResponse.json({ ...cachedData, stale: true }, { headers: NO_STORE_HEADERS });
   }
 
+  // Stale cache past the bound: background refreshes have had their
+  // chances and not landed (on a throttled instance every sweep dies on
+  // the empty-sweep throw, which leaves the cache untouched — unbounded
+  // stale serving then froze one degraded payload on screen for many
+  // minutes). This request refreshes synchronously — joining the sweep
+  // already in flight when there is one — and only falls back to the
+  // stale payload, still flagged, if the refresh itself fails.
+  if (cachedData) {
+    try {
+      const data = await getFreshFlights();
+      return NextResponse.json(data, { headers: headersFor(data) });
+    } catch (error) {
+      console.error('[OSIRIS] Synchronous flight refresh failed, serving stale cache:', error);
+      return NextResponse.json({ ...cachedData, stale: true }, { headers: NO_STORE_HEADERS });
+    }
+  }
+
   // A sweep is already running: join it instead of starting a second one.
   if (fetchPromise) {
     try {
       const data = await fetchPromise;
-      return NextResponse.json(data, { headers: freshHeaders(data.total ?? 0) });
+      return NextResponse.json(data, { headers: headersFor(data) });
     } catch {
       return NextResponse.json({ error: 'Failed to fetch flight data' }, { status: 500 });
     }
@@ -745,7 +836,7 @@ export async function GET() {
   if (openSkyDue()) {
     try {
       const data = await getFreshFlights();
-      return NextResponse.json(data, { headers: freshHeaders(data.total ?? 0) });
+      return NextResponse.json(data, { headers: headersFor(data) });
     } catch (error) {
       console.error('[OSIRIS] Flight fetch error:', error);
       return NextResponse.json({ error: 'Failed to fetch flight data' }, { status: 500 });
@@ -765,7 +856,7 @@ export async function GET() {
     console.error('[OSIRIS] First-wave flight fetch error:', error);
     try {
       const data = await getFreshFlights();
-      return NextResponse.json(data, { headers: freshHeaders(data.total ?? 0) });
+      return NextResponse.json(data, { headers: headersFor(data) });
     } catch (e2) {
       console.error('[OSIRIS] Flight fetch error:', e2);
       return NextResponse.json({ error: 'Failed to fetch flight data' }, { status: 500 });

@@ -47,6 +47,12 @@ interface OrientationEventWithPermission {
 }
 
 const FEED_REFRESH_MS = 30_000; // the page's own /api/flights cadence
+/* A partial payload (the route's first wave, or a sweep that came back
+   with regions missing) is an interim picture: come back for the full
+   one well before the 30 s cadence, and keep coming back while payloads
+   stay partial. The main map does the same on its 30 s stale-refetch;
+   AR Sky is a live view, so its retry is tighter. */
+const PARTIAL_REFETCH_MS = 12_000;
 const FLIGHT_BUCKETS = ['commercial_flights', 'private_flights', 'private_jets', 'military_flights'] as const;
 const CARDINALS: { deg: number; label: string }[] = [
   { deg: 0, label: 'N' }, { deg: 45, label: 'NE' }, { deg: 90, label: 'E' }, { deg: 135, label: 'SE' },
@@ -93,6 +99,8 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
   const rafRef = useRef(0);
   const lastTickRef = useRef(0);
   const feedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const partialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fetchFlightsRef = useRef<() => Promise<void>>(async () => {});
   const mountedRef = useRef(true);
 
   /* ── Teardown: camera off, watch off, listeners off — on close and on
@@ -107,6 +115,7 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
       watchIdRef.current = null;
     }
     if (feedTimerRef.current) { clearInterval(feedTimerRef.current); feedTimerRef.current = null; }
+    if (partialTimerRef.current) { clearTimeout(partialTimerRef.current); partialTimerRef.current = null; }
     cancelAnimationFrame(rafRef.current);
   }, []);
 
@@ -148,11 +157,24 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
       setFlights(rows);
       setFeedAtMs(Date.now());
       setFeedState('live');
+      /* Partial or stale-served payload: the full sweep is still landing
+         behind it. Refetch once, soon; if that answer is partial too it
+         schedules its own refetch, so AR Sky keeps closing in on the
+         complete picture until one arrives. A complete payload schedules
+         nothing — the 30 s cadence carries on alone. */
+      if (partialTimerRef.current) { clearTimeout(partialTimerRef.current); partialTimerRef.current = null; }
+      if (data?.partial === true || data?.stale === true) {
+        partialTimerRef.current = setTimeout(() => { void fetchFlightsRef.current(); }, PARTIAL_REFETCH_MS);
+      }
     } catch {
       if (!mountedRef.current) return;
       setFeedState(prev => (prev === 'live' ? prev : 'down'));
     }
   }, []);
+
+  /* The partial-refetch timer fires the latest fetchFlights without the
+     callback having to name itself. */
+  useEffect(() => { fetchFlightsRef.current = fetchFlights; }, [fetchFlights]);
 
   /* ── Orientation: listeners feed a ref; a rAF loop publishes state at
      frame rate only when the reading actually moved, so the label layer
