@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { Camera, Compass, LocateFixed, Plane, ScanEye, X } from 'lucide-react';
 import {
   AR_RANGE_KM,
+  deadReckonFlights,
   projectAircraft,
   rotateBasisToHeading,
   viewBasisFromOrientation,
@@ -73,6 +74,12 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
   const [basis, setBasis] = useState<ViewBasis | null>(null);
   const [hasOrientation, setHasOrientation] = useState(false);
   const [flights, setFlights] = useState<ArFlightRow[]>([]);
+  /* When the current batch was taken in (one clock for the whole
+     payload) and the clock the labels are reckoned to — the pair behind
+     the dead reckoning in lib/ar-sky that glides labels between the
+     30 s fetches instead of stepping them. */
+  const [feedAtMs, setFeedAtMs] = useState(0);
+  const [nowMs, setNowMs] = useState(0);
   const [feedState, setFeedState] = useState<'waiting' | 'live' | 'down'>('waiting');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [aspect, setAspect] = useState(1);
@@ -84,6 +91,7 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
   const basisRef = useRef<ViewBasis | null>(null);
   const orientationSeenRef = useRef(false);
   const rafRef = useRef(0);
+  const lastTickRef = useRef(0);
   const feedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const mountedRef = useRef(true);
 
@@ -138,6 +146,7 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
       }
       if (!mountedRef.current) return;
       setFlights(rows);
+      setFeedAtMs(Date.now());
       setFeedState('live');
     } catch {
       if (!mountedRef.current) return;
@@ -242,6 +251,15 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
         if (b && mountedRef.current) {
           setBasis(prev => (prev && Math.abs(prev.headingDeg - b.headingDeg) < 0.05 && Math.abs(prev.pitchDeg - b.pitchDeg) < 0.05 ? prev : b));
         }
+        /* The reckoning clock: ~10 Hz is plenty — at jet speed a label
+           moves ~13 m a tick, sub-pixel at sky distances — and it keeps
+           the labels gliding even with the phone held dead still, when
+           the basis above never changes. */
+        const now = Date.now();
+        if (mountedRef.current && now - lastTickRef.current >= 100) {
+          lastTickRef.current = now;
+          setNowMs(now);
+        }
         rafRef.current = requestAnimationFrame(publish);
       };
       rafRef.current = requestAnimationFrame(publish);
@@ -282,8 +300,11 @@ export default function ArSkyView({ onClose }: { onClose: () => void }) {
 
   const projection = useMemo(() => {
     if (!observer || !basis) return { labels: [] as ProjectedAircraft[], inRange: 0 };
-    return projectAircraft(observer, flights, basis, aspect);
-  }, [observer, basis, flights, aspect]);
+    /* Reckon the batch to now first — labels glide on each aircraft's
+       own track and speed between fetches (lib/ar-sky), then snap to
+       the true positions when the next payload lands. */
+    return projectAircraft(observer, deadReckonFlights(flights, feedAtMs, nowMs), basis, aspect);
+  }, [observer, basis, flights, feedAtMs, nowMs, aspect]);
 
   const selected = useMemo(() => {
     if (!selectedId) return null;

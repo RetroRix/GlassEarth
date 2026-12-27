@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   AR_MAX_LABELS,
+  AR_RECKON_CAP_MS,
   aircraftSkyPosition,
+  deadReckonFlight,
+  deadReckonFlights,
   projectAircraft,
   rotateBasisToHeading,
   viewBasisFromOrientation,
   type ViewBasis,
 } from './ar-sky';
+import { destination } from './geo';
 
 // El Paso, Glass Earth's home base.
 const EL_PASO = { lat: 31.7619, lng: -106.485, altMeters: 0 };
@@ -119,10 +123,26 @@ describe('projectAircraft', () => {
     expect(inRange).toBe(1);
   });
 
+  it('reaches out to the full 100 km range', () => {
+    // ~83 km north (0.75° of latitude) at cruising altitude — outside
+    // the old 60 km ring, inside the current one. The ~111 km aircraft
+    // in the exclusion test above stays out.
+    const { labels, inRange } = projectAircraft(
+      EL_PASO,
+      [{ callsign: 'EDGE', lat: 31.7619 + 0.75, lng: -106.485, alt: 10000 }],
+      NORTH_BASIS,
+      1,
+    );
+    expect(inRange).toBe(1);
+    expect(labels).toHaveLength(1);
+    expect(labels[0].distanceKm).toBeGreaterThan(80);
+    expect(labels[0].distanceKm).toBeLessThan(86);
+  });
+
   it('caps the labels at the nearest AR_MAX_LABELS', () => {
     const flights = Array.from({ length: AR_MAX_LABELS + 10 }, (_, i) => ({
       callsign: `CAP${i}`,
-      lat: 31.7619 + 0.008 * (i + 1), // marching north, ~0.9 km apart, all inside 60 km
+      lat: 31.7619 + 0.008 * (i + 1), // marching north, ~0.9 km apart, all inside the 100 km range
       lng: -106.485,
       alt: 300, // low enough that even the nearest stays inside the frame's elevation window
     }));
@@ -130,5 +150,53 @@ describe('projectAircraft', () => {
     expect(inRange).toBe(AR_MAX_LABELS + 10);
     expect(labels).toHaveLength(AR_MAX_LABELS);
     expect(labels[0].flight.callsign).toBe('CAP0'); // nearest first
+  });
+});
+
+describe('deadReckonFlight', () => {
+  const T0 = 1_700_000_000_000;
+  const east = {
+    callsign: 'DR1', lat: 31.8619, lng: -106.485, alt: 3000, heading: 90, speed_knots: 360,
+  };
+
+  it('advances along the reported track at the reported speed, altitude held', () => {
+    // 360 kt for 30 s = 5.556 km due east.
+    const moved = deadReckonFlight(east, T0, T0 + 30_000);
+    expect(moved).not.toBe(east);
+    const [expLng, expLat] = destination([east.lng, east.lat], 90, (360 * 1.852 * 30) / 3600);
+    expect(moved.lat as number).toBeCloseTo(expLat, 6);
+    expect(moved.lng as number).toBeCloseTo(expLng, 6);
+    expect(moved.alt).toBe(3000); // held — the feed carries no vertical speed
+  });
+
+  it('holds at the cap instead of flying on stale data', () => {
+    const atCap = deadReckonFlight(east, T0, T0 + AR_RECKON_CAP_MS);
+    const wayPast = deadReckonFlight(east, T0, T0 + 10 * 60_000);
+    expect(wayPast.lat as number).toBeCloseTo(atCap.lat as number, 9);
+    expect(wayPast.lng as number).toBeCloseTo(atCap.lng as number, 9);
+  });
+
+  it('does not move before the fix lands', () => {
+    expect(deadReckonFlight(east, T0, T0 - 5_000)).toBe(east);
+    expect(deadReckonFlight(east, T0, T0)).toBe(east);
+  });
+
+  it('holds position without a track or a speed — motion is never invented', () => {
+    expect(deadReckonFlight({ ...east, heading: null }, T0, T0 + 30_000).lat).toBe(east.lat);
+    expect(deadReckonFlight({ ...east, speed_knots: null }, T0, T0 + 30_000).lng).toBe(east.lng);
+    expect(deadReckonFlight({ ...east, speed_knots: 0 }, T0, T0 + 30_000).lng).toBe(east.lng);
+    expect(deadReckonFlight({ ...east, grounded: true }, T0, T0 + 30_000).lng).toBe(east.lng);
+  });
+
+  it('reckons a whole batch off the one fix timestamp', () => {
+    const rows = deadReckonFlights(
+      [east, { ...east, callsign: 'DR2', heading: null }],
+      T0,
+      T0 + 30_000,
+    );
+    expect(rows[0].lng as number).toBeGreaterThan(east.lng);
+    expect(rows[1].lng).toBe(east.lng);
+    // No fix clock yet — the batch passes through untouched.
+    expect(deadReckonFlights([east], 0, T0 + 30_000)[0]).toBe(east);
   });
 });

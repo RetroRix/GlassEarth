@@ -1,4 +1,4 @@
-import { bearing, haversine } from './geo';
+import { bearing, destination, haversine } from './geo';
 
 /**
  * Glass Earth — AR SKY geometry.
@@ -13,8 +13,8 @@ import { bearing, haversine } from './geo';
  *     the rest of the app uses) and distance the haversine.
  *   - Elevation is the angle above the observer's horizon from the
  *     altitude difference over the ground distance, with the Earth's
- *     curvature drop taken out — at the 60 km edge of the view that drop
- *     is ~280 m, enough to bury a low aircraft if ignored. An aircraft
+ *     curvature drop taken out — at the 100 km edge of the view that drop
+ *     is ~785 m, enough to bury a low aircraft if ignored. An aircraft
  *     whose altitude the feed never reported cannot be placed vertically
  *     at all, so it is skipped, never guessed at.
  *   - The camera basis comes from the device-orientation Euler angles
@@ -26,7 +26,7 @@ import { bearing, haversine } from './geo';
  */
 
 /** How far out AR Sky looks, km. Beyond this the labels are specks. */
-export const AR_RANGE_KM = 60;
+export const AR_RANGE_KM = 100;
 /** Most labels rendered at once — the nearest aircraft win. */
 export const AR_MAX_LABELS = 40;
 /** Assumed vertical field of view of a phone's main camera, degrees.
@@ -92,6 +92,65 @@ export function aircraftSkyPosition(
   const altDiffKm = flight.alt / 1000 - observer.altMeters / 1000 - dropKm;
   const elevationDeg = (Math.atan2(altDiffKm, Math.max(distanceKm, 0.001)) * 180) / Math.PI;
   return { distanceKm, bearingDeg, elevationDeg };
+}
+
+/* ── Dead reckoning between feed fixes ─────────────────────────────────
+   The view refetches the feed on a 30 s cadence, so a label pinned to
+   the last fix would sit frozen for half a minute, then jump. Between
+   fixes each aircraft is advanced along its own reported track at its
+   own reported ground speed — the same dead reckoning lib/cockpit
+   bridges feed gaps with on the map, and the same conventions: elapsed
+   time clamped to a cap, altitude held (the feed carries no vertical
+   speed), and an aircraft with no reported track or speed — or one on
+   the ground — holds its fix. Motion is never invented. Past the cap
+   the reckoning holds at the cap point instead of flying a ghost
+   onward; the next payload snaps to the truth. */
+
+/** How far past its fix a reckoning is trusted: one 30 s feed interval
+    plus grace for a late refresh. (The cockpit's cap is longer — its
+    cadence between fixes is minutes, not a fixed 30 s.) */
+export const AR_RECKON_CAP_MS = 45_000;
+
+const KNOT_TO_KM_H = 1.852;
+
+/**
+ * One feed row advanced to `nowMs`, from the batch fix taken in at
+ * `fixAtMs` (one client timestamp for the whole payload — the feed rows
+ * carry no per-aircraft clock). Returns the row itself when it cannot
+ * or should not move; otherwise a copy carrying the reckoned position.
+ * Altitude, heading and speed pass through untouched.
+ */
+export function deadReckonFlight(
+  flight: ArFlightRow,
+  fixAtMs: number,
+  nowMs: number,
+  capMs: number = AR_RECKON_CAP_MS,
+): ArFlightRow {
+  if (!flight || flight.grounded) return flight;
+  if (typeof flight.lat !== 'number' || typeof flight.lng !== 'number') return flight;
+  if (!Number.isFinite(flight.lat) || !Number.isFinite(flight.lng)) return flight;
+  const heading = flight.heading;
+  const speed = flight.speed_knots;
+  if (typeof heading !== 'number' || !Number.isFinite(heading)) return flight;
+  if (typeof speed !== 'number' || !Number.isFinite(speed) || speed <= 0) return flight;
+  const elapsed = Math.min(Math.max(nowMs - fixAtMs, 0), capMs);
+  if (elapsed === 0) return flight;
+  const distanceKm = speed * KNOT_TO_KM_H * (elapsed / 3_600_000);
+  const [lng, lat] = destination([flight.lng, flight.lat], heading, distanceKm);
+  return { ...flight, lat, lng };
+}
+
+/** A whole feed batch reckoned to `nowMs` — see deadReckonFlight.
+    Without a fix timestamp there is nothing honest to reckon from, so
+    the batch passes through untouched. */
+export function deadReckonFlights(
+  flights: readonly ArFlightRow[],
+  fixAtMs: number,
+  nowMs: number,
+  capMs: number = AR_RECKON_CAP_MS,
+): ArFlightRow[] {
+  if (!flights.length || !(fixAtMs > 0)) return flights.slice();
+  return flights.map(f => deadReckonFlight(f, fixAtMs, nowMs, capMs));
 }
 
 /* ── Device orientation → camera basis ───────────────────────────────── */
