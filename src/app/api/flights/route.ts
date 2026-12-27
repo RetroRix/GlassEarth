@@ -5,7 +5,7 @@ import { FLIGHT_SWEEP_DEADLINE_MS, isStaleSweepPromise } from '@/lib/flight-load
 
 export const maxDuration = 60;
 
-// 30 regions covering every major aviation corridor at 250 nm radius.
+// 32 regions covering every major aviation corridor at 250 nm radius.
 // Focused on high-density airspace: US domestic, North Atlantic, Europe,
 // Middle East hub, India, East Asia, SE Asia, Australia, South America.
 const REGIONS = [
@@ -15,6 +15,8 @@ const REGIONS = [
   { lat: 33.0,  lon: -84.0 }, // Southeast (Atlanta)
   { lat: 42.0,  lon: -88.0 }, // Midwest (Chicago)
   { lat: 30.0,  lon: -97.0 }, // Texas (Dallas/Houston)
+  { lat: 33.0,  lon: -106.5 }, // Southwest (El Paso/Albuquerque/Tucson)
+  { lat: 39.0,  lon: -106.0 }, // Rockies (Denver/Front Range/Utah)
   { lat: 47.0,  lon:-122.0 }, // Pacific Northwest (Seattle)
   { lat: 34.0,  lon:-118.0 }, // SoCal (LA)
   { lat: 45.0,  lon: -73.0 }, // Canada East (Montreal/Toronto)
@@ -561,7 +563,7 @@ function buildPayload(
   };
 }
 
-/** The full community sweep: military feeds and the 30-region adsb.lol sweep
+/** The full community sweep: military feeds and the 32-region adsb.lol sweep
     run concurrently (measured 3x faster than the old sequential march: 5.6 s
     vs 18.9 s from the test host), then the adsb.fi fallback for empty
     regions. */
