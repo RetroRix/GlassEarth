@@ -50,6 +50,7 @@ import PlaneSpottingPanel from '@/components/PlaneSpottingPanel';
 import StationsPanel from '@/components/StationsPanel';
 import LaunchesPanel from '@/components/LaunchesPanel';
 import DsnPanel from '@/components/DsnPanel';
+import TimelapsePanel from '@/components/TimelapsePanel';
 import LookUpPanel from '@/components/LookUpPanel';
 import SmartAlertsPanel, { useSmartAlertsEngine } from '@/components/SmartAlertsPanel';
 import SunriseChaserPanel from '@/components/SunriseChaserPanel';
@@ -1158,6 +1159,10 @@ export default function Dashboard() {
     /* Panoramax street-level photos: dots at zoom 14+, viewer carries the
        contributor credit + the picture's own licence. Off by default. */
     street_photos: false,
+    /* Snapshot timelapse (#6): panel over Blob-stored frames of a starter
+       camera set. Off by default; the panel is honest while storage is
+       not yet enabled. */
+    timelapse: false,
     /* Satellite date comparison (NASA HLS via GIBS): A/B swipe of daily
        30 m imagery over the last 30 days — see lib/date-compare and
        DateCompareBar. Off until asked for, like the other imagery. */
@@ -3799,6 +3804,14 @@ export default function Dashboard() {
       {activeLayers.dsn && (
         <DsnPanel
           onClose={() => setActiveLayers(prev => ({ ...prev, dsn: false }))}
+          onLocate={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom, ts: Date.now() })}
+        />
+      )}
+
+      {/* ── Timelapse panel (#6) — rides with its layer toggle ── */}
+      {activeLayers.timelapse && (
+        <TimelapsePanel
+          onClose={() => setActiveLayers(prev => ({ ...prev, timelapse: false }))}
           onLocate={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom, ts: Date.now() })}
         />
       )}
