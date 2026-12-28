@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { X, Plane, Gauge, ArrowUp, Radio, Crosshair, Loader2, Navigation, Share2, Check } from 'lucide-react';
 import DataAge from '@/components/DataAge';
+import { trackerLinks } from '@/lib/flight-links';
 
 /* ═══════════════════════════════════════════════════════════════
    OSIRIS — Flight Watch
@@ -189,6 +190,9 @@ function Row({ flight, telem, onRemove, onLocate, onDetail, onRide, onShare }: {
   const [detail, setDetail] = useState<AircraftDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [shared, setShared] = useState(false);
+  // External trackers, keyed only on identifiers this row actually
+  // carries (lib/flight-links) — the same set the map popup offers.
+  const links = trackerLinks(flight);
 
   useEffect(() => {
     let cancelled = false;
@@ -335,6 +339,23 @@ function Row({ flight, telem, onRemove, onLocate, onDetail, onRide, onShare }: {
         {!telem && (
           <div className="mt-1.5 text-[9px] text-[var(--alert-orange)]">
             No longer in the live feed
+          </div>
+        )}
+
+        {links.length > 0 && (
+          <div className="flex flex-wrap gap-1 mt-2 pt-1.5 border-t border-[var(--border-secondary)]">
+            {links.map((l) => (
+              <a
+                key={l.label}
+                href={l.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={`Open this aircraft on ${l.label}`}
+                className="text-[8.5px] tracking-[0.08em] px-1.5 py-[3px] rounded-[2px] border border-[var(--border-secondary)] text-[var(--text-muted)] hover:text-[var(--cyan-primary)] hover:border-[var(--cyan-primary)] transition-colors"
+              >
+                {l.label}
+              </a>
+            ))}
           </div>
         )}
       </div>
