@@ -30,6 +30,16 @@ import { fetchSingaporeCameras } from './singapore';
 import { fetchLondonCameras } from './london';
 import { fetchIrelandCameras } from './ireland';
 import { fetchJapanRiverCameras } from './japan-rivers';
+import { fetchMeteoSwissCameras } from './meteoswiss';
+import { fetchGlerlCameras } from './glerl';
+import { fetchNpsCameras } from './nps';
+import { fetchEsoCameras } from './eso';
+import { fetchNpsParkCameras } from './nps-parks';
+import { fetchJapanParkCameras } from './japan-parks';
+import { fetchShizuokaCameras } from './shizuoka';
+import { fetchMackinacCameras } from './mackinac';
+import { fetchWellingtonCameras } from './wellington';
+import { fetchToprCameras } from './topr';
 import { fetchSloveniaCameras } from './slovenia';
 import { fetchCroatiaCameras } from './croatia';
 import { fetchUtahCameras } from './utah';
@@ -484,6 +494,22 @@ const RAW_REGION_FETCHERS: Record<string, RegionFetcher> = {
   'public-webcams-europe': fetchEuropePublicWebcams,
   'public-webcams-americas': fetchAmericasPublicWebcams,
   'public-webcams-rest': fetchRestPublicWebcams,
+  /* Scenic bundle ported from upstream OSIRIS #576/#577/#579 (2026-12-28):
+     weather and observatory webcams — MeteoSwiss's 360° panoramas, NOAA's
+     Great Lakes webcams, the National Park Service's air-quality and park
+     webcams, ESO's Paranal webcam — plus Japan's national-park cameras,
+     Shizuoka's Mount Fuji / coast cameras, the Mackinac Bridge, Wellington
+     Harbour's entrance and TOPR's Tatra cameras. */
+  'meteoswiss': fetchMeteoSwissCameras,
+  'glerl': fetchGlerlCameras,
+  'nps': fetchNpsCameras,
+  'eso': fetchEsoCameras,
+  'nps-parks': fetchNpsParkCameras,
+  'japan-parks': fetchJapanParkCameras,
+  'shizuoka': fetchShizuokaCameras,
+  'mackinac': fetchMackinacCameras,
+  'wellington': fetchWellingtonCameras,
+  'topr': fetchToprCameras,
 };
 
 /**
@@ -517,7 +543,7 @@ const PAGED_REGION_BUDGET_MS = 30_000;
 // Ireland is here for the same reason: TII's GraphQL answers a cold
 // production request slowly enough that the 12s budget abandoned every
 // refresh and the region never landed (observed 2026-11-20).
-const SLOW_REGIONS = new Set(['florida', 'georgia', 'illinois', 'mississippi', 'texas', 'japan-rivers', 'ireland']);
+const SLOW_REGIONS = new Set(['florida', 'georgia', 'illinois', 'mississippi', 'texas', 'japan-rivers', 'ireland', 'japan-parks']);
 
 /**
  * Regions are fetched a few at a time, not all forty-eight at once.
@@ -882,7 +908,17 @@ function getRegionsForBounds(lat: number, lng: number, radius: number): string[]
   if (inMiddleEast) regions.push('middle-east');
 
   // Japan
-  if (lat > 24 && lat < 46 && lng > 122 && lng < 154) regions.push('japan', 'japan-rivers');
+  if (lat > 24 && lat < 46 && lng > 122 && lng < 154) regions.push('japan', 'japan-rivers', 'japan-parks');
+  // Scenic bundle (upstream #576/#577/#579): each source's own box.
+  if (lat > 45.75 && lat < 47.9 && lng > 5.9 && lng < 10.6) regions.push('meteoswiss');
+  if (lat > 41.3 && lat < 49.1 && lng > -92.3 && lng < -82.3) regions.push('glerl');
+  if (lat > 18.8 && lat < 49.5 && lng > -160.5 && lng < -66.5) regions.push('nps');
+  if (lat > -25.2 && lat < -24.1 && lng > -70.9 && lng < -69.9) regions.push('eso');
+  if (lat > 27.0 && lat < 58.9 && lng > -136.4 && lng < -70.4) regions.push('nps-parks');
+  if (lat > 34.2 && lat < 35.9 && lng > 137.7 && lng < 139.6) regions.push('shizuoka');
+  if (lat > 45.2 && lat < 46.4 && lng > -85.3 && lng < -84.1) regions.push('mackinac');
+  if (lat > -41.9 && lat < -40.8 && lng > 174.2 && lng < 175.4) regions.push('wellington');
+  if (lat > 48.7 && lat < 49.8 && lng > 19.3 && lng < 20.6) regions.push('topr');
 
   // Hong Kong
   if (lat > 22.1 && lat < 22.6 && lng > 113.8 && lng < 114.4) regions.push('hongkong');
