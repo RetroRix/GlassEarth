@@ -49,6 +49,7 @@ import TvPanel from '@/components/TvPanel';
 import PlaneSpottingPanel from '@/components/PlaneSpottingPanel';
 import StationsPanel from '@/components/StationsPanel';
 import LaunchesPanel from '@/components/LaunchesPanel';
+import DsnPanel from '@/components/DsnPanel';
 import LookUpPanel from '@/components/LookUpPanel';
 import SmartAlertsPanel, { useSmartAlertsEngine } from '@/components/SmartAlertsPanel';
 import SunriseChaserPanel from '@/components/SunriseChaserPanel';
@@ -1151,6 +1152,9 @@ export default function Dashboard() {
     /* Launch Library 2 rocket launches: site markers + countdown panel.
        Off until asked for, like the other space layers. */
     launches: false,
+    /* NASA Deep Space Network: the three complexes + live dish contacts
+       from DSN Now. Off until asked for, like the other space layers. */
+    dsn: false,
     /* Panoramax street-level photos: dots at zoom 14+, viewer carries the
        contributor credit + the picture's own licence. Off by default. */
     street_photos: false,
@@ -3787,6 +3791,14 @@ export default function Dashboard() {
       {activeLayers.launches && (
         <LaunchesPanel
           onClose={() => setActiveLayers(prev => ({ ...prev, launches: false }))}
+          onLocate={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom, ts: Date.now() })}
+        />
+      )}
+
+      {/* ── Deep Space Network panel (NASA DSN Now) — rides with its layer ── */}
+      {activeLayers.dsn && (
+        <DsnPanel
+          onClose={() => setActiveLayers(prev => ({ ...prev, dsn: false }))}
           onLocate={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom, ts: Date.now() })}
         />
       )}

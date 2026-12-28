@@ -131,6 +131,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'sat_earth', label: 'Earth Observation', dataKey: 'satellites', catKey: 'earth_obs' },
       { key: 'sat_science', label: 'Stations / Telescopes', dataKey: 'satellites', catKey: 'science' },
       { key: 'launches', label: 'Rocket Launches', description: 'Launch Library 2 · next 30 days · NET countdowns', dataKey: '' },
+      { key: 'dsn', label: 'Deep Space Network', description: 'NASA DSN Now · Goldstone · Madrid · Canberra · live dish contacts', dataKey: '' },
     ],
   },
   {

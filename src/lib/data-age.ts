@@ -21,6 +21,8 @@ export const FEED_STALE_AFTER_MS = {
   quakes: 35 * 60_000,
   /** The launches route caches Launch Library 2 server-side for ~45 min. */
   launches: 100 * 60_000,
+  /** The DSN route caches NASA's feed for 60 s; the panel polls it every 60 s. */
+  dsn: 5 * 60_000,
   /** Maritime snapshots are viewport-driven; AIS positions age in minutes. */
   ships: 20 * 60_000,
   /** Page polls /api/weather every 5 min. */

@@ -45,6 +45,7 @@ import DateCompareBar from '@/components/DateCompareBar';
 import CycloneLayers from '@/components/CycloneLayers';
 import FirePerimeterLayers from '@/components/FirePerimeterLayers';
 import LaunchLayers from '@/components/LaunchLayers';
+import DsnLayers from '@/components/DsnLayers';
 import StreetPhotoLayers from '@/components/StreetPhotoLayers';
 import { DOCK } from '@/components/TimeBox';
 import LiveNewsPreviews, { type PreviewFeed } from '@/components/LiveNewsPreviews';
@@ -4220,6 +4221,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       {mapReady && activeLayers.cyclones && <CycloneLayers mapRef={mapRef} mapStyle={mapStyle} />}
       {mapReady && activeLayers.fire_perimeters && <FirePerimeterLayers mapRef={mapRef} mapStyle={mapStyle} />}
       {mapReady && activeLayers.launches && <LaunchLayers mapRef={mapRef} mapStyle={mapStyle} />}
+      {mapReady && activeLayers.dsn && <DsnLayers mapRef={mapRef} mapStyle={mapStyle} />}
       {mapReady && activeLayers.street_photos && <StreetPhotoLayers mapRef={mapRef} mapStyle={mapStyle} />}
     </>
   );
